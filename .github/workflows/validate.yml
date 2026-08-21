@@ -1,0 +1,58 @@
+name: Validate Image Fader
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Compile and import smoke test
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m compileall -q app.py image_fader tests
+          python -c "import app; from image_fader import processing, ui"
+      - name: Test and build release candidate
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          .\build\build_exe.ps1 -PythonExe (Get-Command python).Source
+      - name: Verify release outputs
+        shell: pwsh
+        run: |
+          $exe = 'dist\ImageFader.exe'
+          $checksums = 'dist\SHA256SUMS.txt'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw 'ImageFader.exe was not built.'
+          }
+          if (-not (Test-Path -LiteralPath $checksums -PathType Leaf)) {
+            throw 'SHA256SUMS.txt was not generated.'
+          }
+          $line = (Get-Content -LiteralPath $checksums -Raw).Trim()
+          if ($line -notmatch '^([0-9a-f]{64})  ImageFader\.exe$') {
+            throw 'SHA256SUMS.txt has an invalid format.'
+          }
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          if ($actual -ne $Matches[1]) {
+            throw 'ImageFader.exe checksum does not match SHA256SUMS.txt.'
+          }
